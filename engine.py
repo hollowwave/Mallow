@@ -198,19 +198,22 @@ class SecurityEngine:
             return
 
         # 2. Password spray — one IP targeting many usernames
-        if user:
-            recent_users = set(
-                u for t, e, u in self._events[ip]
-                if (ts - t).total_seconds() <= cfg.SPRAY_WINDOW
-                and e == "FAIL" and u is not None
+        # BUG FIX (Phase 8A): Previously guarded by `if user:`, so spray detection
+        # was silently skipped whenever the current event had no username field.
+        # The spray window is built from *all* stored events for this IP, so we
+        # should evaluate it regardless of whether the triggering event has a user.
+        recent_users = set(
+            u for t, e, u in self._events[ip]
+            if (ts - t).total_seconds() <= cfg.SPRAY_WINDOW
+            and e == "FAIL" and u is not None
+        )
+        if len(recent_users) >= cfg.SPRAY_MIN_USERS:
+            self._create_incident(
+                ip, ts, "HIGH", score, "password_spray",
+                detail=f"{len(recent_users)} unique usernames in {cfg.SPRAY_WINDOW}s",
+                silent=silent
             )
-            if len(recent_users) >= cfg.SPRAY_MIN_USERS:
-                self._create_incident(
-                    ip, ts, "HIGH", score, "password_spray",
-                    detail=f"{len(recent_users)} unique usernames in {cfg.SPRAY_WINDOW}s",
-                    silent=silent
-                )
-                return
+            return
 
         # 3. Distributed attack — many IPs targeting one username
         if user:
