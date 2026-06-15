@@ -128,7 +128,7 @@ def _watch_loop(log_file, engine, cfg, from_start,
         # ── open file ─────────────────────────────────────────────────────────
         if f is None:
             try:
-                f = open(log_file, "r")
+                f = open(log_file, "rb")   # binary mode — works on Windows + POSIX
             except OSError as e:
                 print(f"  [monitor] Could not open {log_file} — {e}")
                 time.sleep(poll)
@@ -138,15 +138,13 @@ def _watch_loop(log_file, engine, cfg, from_start,
             last_size = cur_size
 
             if from_start or rotated:
-                # Replay from beginning
                 if not rotated:
                     print(f"  [monitor] Replaying existing content first...")
             else:
-                # Seek to end — only watch new lines
-                f.seek(0, 2)
+                f.seek(0, 2)   # seek to end — only watch new lines
 
         # ── read new lines ────────────────────────────────────────────────────
-        buf = ""
+        buf = b""
         try:
             while True:
                 chunk = f.read(4096)
@@ -159,23 +157,28 @@ def _watch_loop(log_file, engine, cfg, from_start,
                 f.close()
             except OSError:
                 pass
-            f        = None
+            f         = None
             last_ino  = None
             last_size = None
             time.sleep(poll)
             continue
 
         if buf:
-            lines = buf.split("\n")
-            # The last element may be an incomplete line — put it back
-            # by rewinding the file position if needed.
-            # Simple approach: only process lines that end with \n.
-            # If buf ended mid-line, we'll pick it up next poll.
-            if not buf.endswith("\n"):
-                # Rewind to just before the incomplete line
-                incomplete = lines[-1]
-                f.seek(-len(incomplete.encode()), 1)
-                lines = lines[:-1]
+            # Handle incomplete last line — rewind before it so we pick it
+            # up next poll. Relative seeks work in binary mode on all platforms.
+            if not buf.endswith(b"\n"):
+                last_newline = buf.rfind(b"\n")
+                if last_newline == -1:
+                    # No complete line yet — rewind everything and wait
+                    f.seek(-len(buf), 1)
+                    time.sleep(poll)
+                    continue
+                rewind = len(buf) - last_newline - 1
+                f.seek(-rewind, 1)
+                buf = buf[:last_newline + 1]
+
+            text  = buf.decode("utf-8", errors="replace")
+            lines = text.splitlines()
 
             for line in lines:
                 line = line.strip()
@@ -184,10 +187,7 @@ def _watch_loop(log_file, engine, cfg, from_start,
                 counters["lines"] += 1
                 engine.ingest(line, silent=False)
 
-            # Update size tracker
             last_size = f.tell()
-
-            # Count new incidents
             counters["incidents"] = len(engine.incidents)
 
         now = time.monotonic()
