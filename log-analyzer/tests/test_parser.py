@@ -1,0 +1,211 @@
+"""
+test_parser.py — Parser abuse tests.
+
+Covers:
+  - Valid lines (happy path)
+  - Malformed lines (the ones from the Phase 8A spec)
+  - Edge cases: empty string, whitespace-only, emoji, blank field values
+  - Never crashes: parse_line always returns a tuple or None
+  - Parse errors are counted by the engine
+"""
+
+import pytest
+from datetime import datetime
+from parser import parse_line
+
+
+# ── helpers ───────────────────────────────────────────────────────────────────
+
+def assert_valid(line, *, event_type=None, ip=None, user=None):
+    """Assert parse_line succeeds and optionally check field values."""
+    result = parse_line(line)
+    assert result is not None, f"Expected valid parse for: {line!r}"
+    ts, parsed_ip, parsed_user, parsed_type = result
+    assert isinstance(ts, datetime)
+    if event_type is not None:
+        assert parsed_type == event_type
+    if ip is not None:
+        assert parsed_ip == ip
+    if user is not None:
+        assert parsed_user == user
+    return result
+
+
+def assert_invalid(line):
+    """Assert parse_line returns None without raising."""
+    try:
+        result = parse_line(line)
+    except Exception as e:
+        pytest.fail(f"parse_line raised {type(e).__name__} on {line!r}: {e}")
+    assert result is None, f"Expected None for malformed line: {line!r}"
+
+
+# ── happy path ────────────────────────────────────────────────────────────────
+
+class TestValidLines:
+    def test_login_fail(self):
+        assert_valid(
+            "2024-01-01 10:00:00 LOGIN_FAIL user=admin ip=1.2.3.4",
+            event_type="FAIL", ip="1.2.3.4", user="admin"
+        )
+
+    def test_login_success(self):
+        assert_valid(
+            "2024-01-01 10:00:00 LOGIN_SUCCESS user=bob ip=10.0.0.1",
+            event_type="SUCCESS", ip="10.0.0.1", user="bob"
+        )
+
+    def test_ipv6_address(self):
+        result = parse_line(
+            "2024-01-01 10:00:00 LOGIN_FAIL user=admin ip=2001:db8::1"
+        )
+        # IPv6 may or may not be supported — the important thing is no crash
+        # If it returns a result, the IP should be correct
+        if result is not None:
+            _, parsed_ip, _, _ = result
+            assert parsed_ip == "2001:db8::1"
+
+    def test_numeric_username(self):
+        assert_valid(
+            "2024-01-01 10:00:00 LOGIN_FAIL user=12345 ip=1.2.3.4",
+            user="12345"
+        )
+
+    def test_timestamp_fields_are_correct(self):
+        ts, _, _, _ = parse_line(
+            "2024-06-13 15:30:45 LOGIN_FAIL user=alice ip=192.168.1.1"
+        )
+        assert ts.year == 2024
+        assert ts.month == 6
+        assert ts.day == 13
+        assert ts.hour == 15
+        assert ts.minute == 30
+        assert ts.second == 45
+
+    def test_extra_fields_are_ignored(self):
+        """Lines with extra fields should still parse correctly."""
+        assert_valid(
+            "2024-01-01 10:00:00 LOGIN_FAIL user=admin ip=1.2.3.4 extra=ignored",
+            ip="1.2.3.4", user="admin"
+        )
+
+
+# ── malformed lines from Phase 8A spec ────────────────────────────────────────
+
+class TestMalformedLines:
+    def test_completely_invalid(self):
+        assert_invalid("INVALID LINE")
+
+    def test_missing_time_component(self):
+        # "2024-01-01 LOGIN_FAIL" — no time, only date
+        assert_invalid("2024-01-01 LOGIN_FAIL")
+
+    def test_missing_ip_field(self):
+        # Has timestamp and event but no ip=
+        assert_invalid("2024-01-01 10:00:00 LOGIN_FAIL user=admin")
+
+    def test_missing_user_field(self):
+        # Has timestamp, event, ip — but no user=
+        # BUG CHECK: does it return None or a tuple with user=None?
+        result = parse_line("2024-01-01 10:00:00 LOGIN_FAIL ip=1.2.3.4")
+        # parser.py returns None if ip is absent, but user is optional
+        # A result here is acceptable — user should be None
+        if result is not None:
+            _, parsed_ip, parsed_user, _ = result
+            assert parsed_ip == "1.2.3.4"
+            assert parsed_user is None  # user gracefully absent
+
+    def test_empty_ip_value(self):
+        # ip= with no value after the equals sign
+        assert_invalid("2024-01-01 10:00:00 LOGIN_FAIL user=admin ip=")
+
+    def test_emoji_username(self):
+        # Unicode emoji in user field — should not crash
+        result = parse_line("2024-01-01 10:00:00 LOGIN_FAIL user=😀 ip=1.2.3.4")
+        # Either parse it (emoji user is valid data) or return None — never crash
+        if result is not None:
+            _, parsed_ip, parsed_user, _ = result
+            assert parsed_ip == "1.2.3.4"
+            assert parsed_user == "😀"
+
+    def test_empty_string(self):
+        assert_invalid("")
+
+    def test_whitespace_only(self):
+        assert_invalid("   ")
+        assert_invalid("\t\t\t")
+        assert_invalid("\n")
+
+    def test_null_byte_in_line(self):
+        """Lines with embedded null bytes should not crash."""
+        assert_invalid("2024-01-01 10:00:00 LOGIN_FAIL user=\x00admin ip=1.2.3.4")
+
+    def test_wrong_date_format(self):
+        assert_invalid("01/01/2024 10:00:00 LOGIN_FAIL user=admin ip=1.2.3.4")
+
+    def test_no_event_type(self):
+        assert_invalid("2024-01-01 10:00:00 user=admin ip=1.2.3.4")
+
+    def test_truncated_line(self):
+        assert_invalid("2024-01-01 10:00:")
+
+    def test_ip_equals_only_whitespace(self):
+        """ip=<space> is functionally empty — should not be treated as a valid IP."""
+        result = parse_line("2024-01-01 10:00:00 LOGIN_FAIL user=admin ip= ")
+        # ip= followed by a space means the next split token is " ", not an IP value
+        # Behavior may vary; key check: no crash
+        if result is not None:
+            _, parsed_ip, _, _ = result
+            # If parsed, IP must not be an empty string
+            assert parsed_ip != ""
+
+
+# ── parse error counting via engine ───────────────────────────────────────────
+
+class TestParseErrorCounting:
+    def test_engine_counts_parse_errors(self, engine):
+        bad_lines = [
+            "INVALID LINE",
+            "2024-01-01 LOGIN_FAIL",
+            "2024-01-01 10:00:00 LOGIN_FAIL user=admin",  # missing ip
+            "",
+            "   ",
+        ]
+        for line in bad_lines:
+            engine.ingest(line)
+
+        assert engine.metrics["parse_errors"] == len(bad_lines)
+        assert engine.metrics["events_processed"] == 0
+
+    def test_engine_counts_good_events(self, engine):
+        good_lines = [
+            "2024-01-01 10:00:00 LOGIN_FAIL user=admin ip=1.2.3.4",
+            "2024-01-01 10:00:01 LOGIN_SUCCESS user=bob ip=5.6.7.8",
+        ]
+        for line in good_lines:
+            engine.ingest(line)
+
+        assert engine.metrics["events_processed"] == 2
+        assert engine.metrics["parse_errors"] == 0
+
+    def test_engine_recovers_after_bad_line(self, engine):
+        """A bad line should not prevent the next good line from being processed."""
+        engine.ingest("COMPLETELY BROKEN")
+        result = engine.ingest("2024-01-01 10:00:00 LOGIN_FAIL user=admin ip=1.2.3.4")
+        assert result is True
+        assert engine.metrics["events_processed"] == 1
+        assert engine.metrics["parse_errors"] == 1
+
+    def test_mixed_valid_invalid_ratio(self, engine):
+        lines = [
+            "2024-01-01 10:00:00 LOGIN_FAIL user=admin ip=1.2.3.4",  # good
+            "JUNK",                                                    # bad
+            "2024-01-01 10:00:01 LOGIN_FAIL user=admin ip=1.2.3.4",  # good
+            "",                                                        # bad
+            "2024-01-01 10:00:02 LOGIN_SUCCESS user=admin ip=1.2.3.4",# good
+        ]
+        for line in lines:
+            engine.ingest(line)
+
+        assert engine.metrics["events_processed"] == 3
+        assert engine.metrics["parse_errors"] == 2
