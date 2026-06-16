@@ -1,7 +1,10 @@
-▄██████▄ ▄█████▄ ██      ██      ▄█████▄ ██ ██ ██
-██ ██ ██ ██▄▄▄██ ██      ██      ██   ██ ██ ██ ██
-██ ██ ██ ██▀▀▀██ ██      ██      ██   ██ ██ ██ ██
-██ ██ ██ ██   ██ ███████ ███████ ▀█████▀ ▀██████▀
+                                             
+                  ,--.,--.                   
+,--,--,--. ,--,--.|  ||  | ,---. ,--.   ,--. 
+|        |' ,-.  ||  ||  || .-. ||  |.'.|  | 
+|  |  |  |\ '-'  ||  ||  |' '-' '|   .'.   | 
+`--`--`--' `--`--'`--'`--' `---' '--'   '--' 
+                                             
 
 
 A command-line security log analyzer that detects authentication threats using burst detection, exponential decay scoring, password spray detection, distributed attack correlation, and false positive reduction.
