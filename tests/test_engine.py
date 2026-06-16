@@ -390,3 +390,45 @@ class TestAuditLogging:
         # We mark this as a known-future expectation, not a hard failure yet
         if "[AUDIT]" in output:
             assert "NO ALERT" in output or "Result: NO" in output
+
+
+# ── LRU IP cap (Phase 8B) ─────────────────────────────────────────────────────
+
+class TestLruIpCap:
+    """Engine must evict oldest IPs when MAX_IPS is exceeded."""
+
+    def test_ip_count_stays_at_cap(self):
+        """With max_ips=10, tracking never exceeds 10 IPs."""
+        from conftest import make_engine
+        eng = make_engine(max_ips=10, alert_cooldown=0)
+        base = datetime(2024, 1, 1)
+        for i in range(50):
+            ip = f"10.0.0.{i}"
+            eng.ingest(f"2024-01-01 00:00:0{i % 10} LOGIN_FAIL user=admin ip={ip}", silent=True)
+        assert len(eng._state) <= 10
+
+    def test_evicted_ip_not_in_state(self):
+        """The oldest IP is dropped when cap is exceeded."""
+        from conftest import make_engine
+        eng = make_engine(max_ips=3, alert_cooldown=0)
+        for i in range(4):
+            eng.ingest(f"2024-01-01 00:00:0{i} LOGIN_FAIL user=admin ip=10.0.0.{i}", silent=True)
+        # First IP should have been evicted
+        assert "10.0.0.0" not in eng._state
+
+    def test_recent_ip_kept_after_eviction(self):
+        """Most recently seen IP survives eviction."""
+        from conftest import make_engine
+        eng = make_engine(max_ips=3, alert_cooldown=0)
+        for i in range(4):
+            eng.ingest(f"2024-01-01 00:00:0{i} LOGIN_FAIL user=admin ip=10.0.0.{i}", silent=True)
+        assert "10.0.0.3" in eng._state
+
+    def test_events_processed_unaffected_by_eviction(self):
+        """Eviction never drops the events_processed count."""
+        from conftest import make_engine
+        N = 20
+        eng = make_engine(max_ips=5, alert_cooldown=0)
+        for i in range(N):
+            eng.ingest(f"2024-01-01 00:00:{i:02d} LOGIN_FAIL user=admin ip=10.0.0.{i}", silent=True)
+        assert eng.metrics["events_processed"] == N

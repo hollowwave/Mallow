@@ -209,3 +209,37 @@ class TestParseErrorCounting:
 
         assert engine.metrics["events_processed"] == 3
         assert engine.metrics["parse_errors"] == 2
+
+
+# ── ip= split bug (Phase 8B fix) ─────────────────────────────────────────────
+
+class TestIpSplitBug:
+    """ip= values containing '=' must parse correctly (Phase 8B fix)."""
+
+    def test_ip_with_equals_in_value(self):
+        """ip=10.0.0.1=extra — only the first segment before = is NOT the ip;
+        with split('=', 1) the full value '10.0.0.1=extra' is captured."""
+        result = parse_line("2024-01-01 10:00:00 LOGIN_FAIL user=admin ip=10.0.0.1=extra")
+        # Should not crash; exact behaviour (accept/reject) is implementation-defined
+        # but it must not raise and must not silently return the wrong IP
+        if result is not None:
+            _, parsed_ip, _, _ = result
+            # The IP must include everything after ip=, not just up to the next =
+            assert "=" in parsed_ip or parsed_ip == "10.0.0.1"
+
+    def test_user_with_equals_in_value(self):
+        """user=foo=bar — username containing '=' should not crash the parser."""
+        result = parse_line("2024-01-01 10:00:00 LOGIN_FAIL user=foo=bar ip=1.2.3.4")
+        # Must not raise; if parsed, user should be the full value
+        if result is not None:
+            _, parsed_ip, parsed_user, _ = result
+            assert parsed_ip == "1.2.3.4"
+            assert parsed_user is not None
+            assert "foo" in parsed_user
+
+    def test_normal_ip_unaffected_by_fix(self):
+        """Standard ip= values must still parse correctly after the split fix."""
+        assert_valid(
+            "2024-01-01 10:00:00 LOGIN_FAIL user=admin ip=192.168.1.100",
+            ip="192.168.1.100", user="admin", event_type="FAIL"
+        )

@@ -25,6 +25,8 @@ DEFAULTS = {
     "monitor_poll_interval":       1,
     "monitor_state_save_interval": 30,
     "monitor_heartbeat_interval":  300,
+    "max_events_per_ip":           10_000,
+    "max_ips":                     100_000,
 }
 
 
@@ -49,6 +51,7 @@ class Config:
         self.MONITOR_STATE_SAVE_INTERVAL = data.get("monitor_state_save_interval", 30)
         self.MONITOR_HEARTBEAT_INTERVAL  = data.get("monitor_heartbeat_interval", 300)
         self.MAX_EVENTS_PER_IP           = data.get("max_events_per_ip", 10_000)
+        self.MAX_IPS                     = data.get("max_ips", 100_000)
         self.ALERTS                      = data.get("alerts", {})
 
     def show(self):
@@ -122,6 +125,7 @@ _NUMERIC_RULES: list = [
     ("monitor_state_save_interval",(int, float), 1,    3600),
     ("monitor_heartbeat_interval", (int, float), 10,   None),
     ("max_events_per_ip",          int,          100,  1_000_000),
+    ("max_ips",                    int,          1000, 10_000_000),
 ]
 
 

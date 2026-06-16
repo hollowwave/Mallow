@@ -32,11 +32,11 @@ def parse_line(line: str):
 
         ts = datetime.strptime(f"{parts[0]} {parts[1]}", "%Y-%m-%d %H:%M:%S")
 
-        ip = next((p.split("=")[1] for p in parts if p.startswith("ip=")), None)
+        ip = next((p.split("=", 1)[1] for p in parts if p.startswith("ip=")), None)
         if not ip:
             return None
 
-        user = next((p.split("=")[1] for p in parts if p.startswith("user=")), None)
+        user = next((p.split("=", 1)[1] for p in parts if p.startswith("user=")), None)
 
         # BUG FIX: require an explicit event type — never default to SUCCESS.
         event_token = next((p for p in parts if p in _VALID_EVENTS), None)
