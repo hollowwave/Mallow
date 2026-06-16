@@ -20,7 +20,7 @@ Does NOT print, save, or report — main.py handles that.
 """
 
 import math
-from collections import defaultdict
+from collections import defaultdict, OrderedDict
 from datetime import datetime
 
 from parser import parse_line
@@ -32,9 +32,10 @@ import alerting
 class SecurityEngine:
     def __init__(self, cfg):
         self.cfg         = cfg
-        self._state      = defaultdict(lambda: {"score": 0.0, "last_ts": None})
-        self._events     = defaultdict(list)   # ip → [(ts, event_type, user)]
-        self._last_alert = defaultdict(dict)   # ip → {reason: last_alert_ts}
+        self._max_ips    = getattr(cfg, "MAX_IPS", 100_000)
+        self._state      = OrderedDict()       # ip → {score, last_ts}  (LRU order)
+        self._events     = OrderedDict()       # ip → [(ts, event_type, user)]
+        self._last_alert = OrderedDict()       # ip → {reason: last_alert_ts}
         self.incidents   = []                  # all incidents this session
 
         # Cross-IP state for distributed attack detection
@@ -72,6 +73,29 @@ class SecurityEngine:
         kwargs = {"path": path} if path else {}
         return state_mod.save(self, **kwargs)
 
+    # ── LRU eviction ─────────────────────────
+
+    def _touch(self, ip: str):
+        """
+        Mark ip as recently used in all OrderedDicts.
+        Called on every event so the LRU order stays accurate.
+        """
+        for d in (self._state, self._events, self._last_alert):
+            if ip in d:
+                d.move_to_end(ip)
+
+    def _evict_if_needed(self):
+        """
+        If the number of tracked IPs exceeds MAX_IPS, drop the least-recently-
+        seen IP from all per-IP dicts. One eviction per call keeps overhead O(1).
+        """
+        if len(self._state) <= self._max_ips:
+            return
+        oldest_ip, _ = next(iter(self._state.items()))
+        for d in (self._state, self._events, self._last_alert):
+            d.pop(oldest_ip, None)
+        self._medium_ts.pop(oldest_ip, None)
+
     # ── public ───────────────────────────────
 
     def ingest(self, line: str, silent: bool = False) -> bool:
@@ -87,6 +111,15 @@ class SecurityEngine:
 
         self.metrics["events_processed"] += 1
         ts, ip, user, event_type = parsed
+
+        # Initialise per-IP buckets on first sight
+        if ip not in self._state:
+            self._state[ip]      = {"score": 0.0, "last_ts": None}
+            self._events[ip]     = []
+            self._last_alert[ip] = {}
+
+        self._touch(ip)
+        self._evict_if_needed()
 
         self._prune(ip, ts)
         self._events[ip].append((ts, event_type, user))
@@ -259,6 +292,8 @@ class SecurityEngine:
     def _create_incident(self, ip: str, ts: datetime, sev: str, score: float,
                          reason: str, detail: str = "", silent: bool = False):
         """Deduplicate, record metrics, then create an incident."""
+        if ip not in self._last_alert:
+            self._last_alert[ip] = {}
         last = self._last_alert[ip].get(reason)
         if last and (ts - last).total_seconds() < self.cfg.ALERT_COOLDOWN:
             return
