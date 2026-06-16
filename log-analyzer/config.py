@@ -27,6 +27,7 @@ DEFAULTS = {
     "monitor_heartbeat_interval":  300,
     "max_events_per_ip":           10_000,
     "max_ips":                     100_000,
+    "audit_logging":               False,
 }
 
 
@@ -52,6 +53,7 @@ class Config:
         self.MONITOR_HEARTBEAT_INTERVAL  = data.get("monitor_heartbeat_interval", 300)
         self.MAX_EVENTS_PER_IP           = data.get("max_events_per_ip", 10_000)
         self.MAX_IPS                     = data.get("max_ips", 100_000)
+        self.AUDIT_LOGGING               = data.get("audit_logging", False)
         self.ALERTS                      = data.get("alerts", {})
 
     def show(self):

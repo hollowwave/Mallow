@@ -211,6 +211,24 @@ class SecurityEngine:
 
         s["last_ts"] = ts
 
+    # ── audit logging ────────────────────────
+
+    def _audit(self, rule: str, ip: str, ts: datetime, detail: str, result: str):
+        """
+        Emit a structured audit line for every rule evaluation.
+        Only emitted when audit_logging = true in config.json.
+
+        Format:
+          [AUDIT] 2024-01-01 10:00:00 | rule=burst_detected | ip=1.2.3.4 | 3/3 failures in 30s | Result: HIGH
+          [AUDIT] 2024-01-01 10:00:00 | rule=burst_detected | ip=1.2.3.4 | 1/3 failures in 30s | Result: NO ALERT
+        """
+        if not self.cfg.AUDIT_LOGGING:
+            return
+        print(
+            f"[AUDIT] {ts.strftime('%Y-%m-%d %H:%M:%S')} "
+            f"| rule={rule:<20} | ip={ip:<22} | {detail} | Result: {result}"
+        )
+
     # ── evaluation ───────────────────────────
 
     def _evaluate(self, ip: str, ts: datetime, user: str, silent: bool = False):
@@ -223,12 +241,17 @@ class SecurityEngine:
             if (ts - t).total_seconds() <= cfg.BURST_WINDOW and e == "FAIL"
         ]
         if len(recent_fails) >= cfg.BURST_MIN_FAIL:
+            self._audit("burst_detected", ip, ts,
+                        f"{len(recent_fails)} failures in {cfg.BURST_WINDOW}s", "HIGH")
             self._create_incident(
                 ip, ts, "HIGH", score, "burst_detected",
                 detail=f"{len(recent_fails)} failures in {cfg.BURST_WINDOW}s",
                 silent=silent
             )
             return
+        self._audit("burst_detected", ip, ts,
+                    f"{len(recent_fails)}/{cfg.BURST_MIN_FAIL} failures in {cfg.BURST_WINDOW}s",
+                    "NO ALERT")
 
         # 2. Password spray — one IP targeting many usernames
         # BUG FIX (Phase 8A): Previously guarded by `if user:`, so spray detection
@@ -241,12 +264,17 @@ class SecurityEngine:
             and e == "FAIL" and u is not None
         )
         if len(recent_users) >= cfg.SPRAY_MIN_USERS:
+            self._audit("password_spray", ip, ts,
+                        f"{len(recent_users)} unique usernames in {cfg.SPRAY_WINDOW}s", "HIGH")
             self._create_incident(
                 ip, ts, "HIGH", score, "password_spray",
                 detail=f"{len(recent_users)} unique usernames in {cfg.SPRAY_WINDOW}s",
                 silent=silent
             )
             return
+        self._audit("password_spray", ip, ts,
+                    f"{len(recent_users)}/{cfg.SPRAY_MIN_USERS} usernames in {cfg.SPRAY_WINDOW}s",
+                    "NO ALERT")
 
         # 3. Distributed attack — many IPs targeting one username
         if user:
@@ -255,16 +283,23 @@ class SecurityEngine:
                 if (ts - t).total_seconds() <= cfg.DIST_WINDOW
             )
             if len(recent_ips) >= cfg.DIST_MIN_IPS:
+                self._audit("distributed_attack", f"TARGET:{user}", ts,
+                            f"{len(recent_ips)} IPs in {cfg.DIST_WINDOW}s", "HIGH")
                 self._create_incident(
                     f"TARGET:{user}", ts, "HIGH", 0.0, "distributed_attack",
                     detail=f"{len(recent_ips)} IPs targeting '{user}' in {cfg.DIST_WINDOW}s",
                     silent=silent
                 )
                 return
+            self._audit("distributed_attack", ip, ts,
+                        f"{len(recent_ips)}/{cfg.DIST_MIN_IPS} IPs in {cfg.DIST_WINDOW}s",
+                        "NO ALERT")
 
         # 4. Correlation — repeated MEDIUMs escalate to HIGH
         self._prune_medium_ts(ip, ts)
         if len(self._medium_ts[ip]) >= cfg.CORR_MEDIUM_THRESHOLD:
+            self._audit("correlated_medium", ip, ts,
+                        f"{len(self._medium_ts[ip])} MEDIUMs in {cfg.CORR_WINDOW}s", "HIGH")
             self._create_incident(
                 ip, ts, "HIGH", score, "correlated_medium",
                 detail=f"{len(self._medium_ts[ip])} MEDIUM incidents in {cfg.CORR_WINDOW}s",
@@ -272,20 +307,27 @@ class SecurityEngine:
             )
             self._medium_ts[ip].clear()  # reset after escalation
             return
+        self._audit("correlated_medium", ip, ts,
+                    f"{len(self._medium_ts[ip])}/{cfg.CORR_MEDIUM_THRESHOLD} MEDIUMs in {cfg.CORR_WINDOW}s",
+                    "NO ALERT")
 
         # 5. Decay score
         if score >= cfg.THRESH_HIGH:
+            self._audit("high_score", ip, ts, f"score={score:.1f}", "HIGH")
             self._create_incident(
                 ip, ts, "HIGH", score, "high_score",
                 detail=f"score {score:.1f} >= threshold {cfg.THRESH_HIGH}",
                 silent=silent
             )
         elif score >= cfg.THRESH_MEDIUM:
+            self._audit("medium_score", ip, ts, f"score={score:.1f}", "MEDIUM")
             self._create_incident(
                 ip, ts, "MEDIUM", score, "medium_score",
                 detail=f"score {score:.1f} >= threshold {cfg.THRESH_MEDIUM}",
                 silent=silent
             )
+        else:
+            self._audit("decay_score", ip, ts, f"score={score:.1f}", "NO ALERT")
 
     # ── incident creation ────────────────────
 
