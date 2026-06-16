@@ -155,3 +155,26 @@ class TestEdgeCases:
         storage.save(incidents, tmp_path_file)
         loaded = storage.load(tmp_path_file)
         assert len(loaded) == 1000
+
+
+# ── retry / backup paths (Phase 8B gap coverage) ─────────────────────────────
+
+class TestBackupFallback:
+    def test_save_returns_false_on_write_failure(self, tmp_path, monkeypatch):
+        """If all atomic writes fail, save() returns False."""
+        import storage
+        monkeypatch.setattr(storage, "_atomic_write", lambda *a, **k: False)
+        path = str(tmp_path / "incidents.json")
+        incidents = [{"ip": "1.2.3.4", "timestamp": "2024-01-01 00:00:00",
+                      "severity": "HIGH", "reason": "burst_detected",
+                      "score": 30.0, "detail": "test"}]
+        result = storage.save(incidents, path)
+        assert result is False
+
+    def test_unexpected_data_type_in_file_returns_empty(self, tmp_path):
+        """A JSON file containing a dict (not a list) is ignored gracefully."""
+        import storage, json
+        path = tmp_path / "bad.json"
+        path.write_text(json.dumps({"not": "a list"}))
+        result = storage.load(str(path))
+        assert result == []
