@@ -28,6 +28,7 @@ import storage
 import report as report_mod
 import simulator
 import monitor as monitor_mod
+import interactive as interactive_mod
 from engine import SecurityEngine
 
 
@@ -211,6 +212,15 @@ def cmd_monitor(args: list, cfg):
     from_start = "from-start" in flags
 
     monitor_mod.run(log_file, cfg, from_start=from_start)
+
+
+def cmd_interactive(args: list, cfg):
+    """
+    Start the interactive REPL — type log lines manually, see the engine react.
+
+    python main.py interactive
+    """
+    interactive_mod.run(cfg)
 
 
 def cmd_report(args: list, cfg):
@@ -649,6 +659,10 @@ def cmd_help():
   monitor  <logfile> [--from-start]
                Watch a log file live. Ctrl-C to stop cleanly.
 
+  interactive
+               Type log lines manually and see the engine react in real time.
+               Timestamp is auto-filled; use +N/-N offsets to simulate time gaps.
+
   analyze  <logfile> [--format console|json|file] [--output <path>]
                Analyze a log file. Prints live alerts and a summary.
 
@@ -686,19 +700,20 @@ def cmd_help():
 # ── dispatch ─────────────────────────────────────────────────────────────────
 
 COMMANDS = {
-    "coverage":  cmd_coverage,
-    "alerts":    cmd_alerts,
-    "monitor":   cmd_monitor,
-    "state":     cmd_state,
-    "analyze":   cmd_analyze,
-    "report":    cmd_report,
-    "history":   cmd_history,
-    "explain":   cmd_explain,
-    "simulate":  cmd_simulate,
-    "scenarios": cmd_scenarios,
-    "stress":    cmd_stress,
-    "export":    cmd_export,
-    "reset":     cmd_reset,
+    "coverage":    cmd_coverage,
+    "alerts":      cmd_alerts,
+    "monitor":     cmd_monitor,
+    "interactive": cmd_interactive,
+    "state":       cmd_state,
+    "analyze":     cmd_analyze,
+    "report":      cmd_report,
+    "history":     cmd_history,
+    "explain":     cmd_explain,
+    "simulate":    cmd_simulate,
+    "scenarios":   cmd_scenarios,
+    "stress":      cmd_stress,
+    "export":      cmd_export,
+    "reset":       cmd_reset,
 }
 
 
