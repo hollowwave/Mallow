@@ -348,48 +348,46 @@ class TestAuditLogging:
         return buf.getvalue()
 
     def test_audit_tag_present_when_rule_fires(self):
-        """When burst fires, output must contain [AUDIT]."""
-        eng = make_engine(burst_min_fail=3, burst_window=30, alert_cooldown=0)
+        """When burst fires and audit_logging=true, output must contain [AUDIT]."""
+        eng = make_engine(burst_min_fail=3, burst_window=30, alert_cooldown=0, audit_logging=True)
         lines = [fail("audit.ip", "admin", i) for i in range(3)]
         output = self._capture_audit(eng, lines)
-        # Either [AUDIT] exists (ideal) or [ALERT] exists (current baseline)
-        assert "[AUDIT]" in output or "[ALERT]" in output, (
-            "No audit or alert output produced when burst rule fired"
-        )
+        assert "[AUDIT]" in output, "No [AUDIT] output produced when burst rule fired"
+
+    def test_audit_disabled_by_default(self):
+        """audit_logging defaults to False — no [AUDIT] lines without opt-in."""
+        eng = make_engine(burst_min_fail=3, burst_window=30, alert_cooldown=0)
+        lines = [fail("quiet2.ip", "admin", i) for i in range(3)]
+        output = self._capture_audit(eng, lines)
+        assert "[AUDIT]" not in output
 
     def test_audit_includes_ip(self):
-        eng = make_engine(burst_min_fail=3, burst_window=30, alert_cooldown=0)
+        eng = make_engine(burst_min_fail=3, burst_window=30, alert_cooldown=0, audit_logging=True)
         lines = [fail("11.22.33.44", "admin", i) for i in range(3)]
         output = self._capture_audit(eng, lines)
         assert "11.22.33.44" in output
 
     def test_audit_includes_severity(self):
-        eng = make_engine(burst_min_fail=3, burst_window=30, alert_cooldown=0)
+        eng = make_engine(burst_min_fail=3, burst_window=30, alert_cooldown=0, audit_logging=True)
         lines = [fail("audit2.ip", "admin", i) for i in range(3)]
         output = self._capture_audit(eng, lines)
         assert "HIGH" in output
 
     def test_no_alert_logged_when_below_threshold(self):
-        """
-        When no rule fires, the engine currently produces no output.
-        Once audit logging is added, a NO ALERT line should appear.
-        This test documents the expected future behaviour.
-        """
+        """When no rule fires, [AUDIT] lines show Result: NO ALERT."""
         eng = make_engine(
-            burst_min_fail=10,      # high threshold — won't fire
+            burst_min_fail=10,
             spray_min_users=10,
             distributed_min_ips=10,
             threshold_medium=999,
             threshold_high=9999,
             alert_cooldown=0,
+            audit_logging=True,
         )
         lines = [fail("quiet.ip", "admin", i) for i in range(2)]
         output = self._capture_audit(eng, lines)
-        # Currently: no output expected (engine is silent below threshold)
-        # After audit logging is added: "NO ALERT" or "Result: NO ALERT" should appear
-        # We mark this as a known-future expectation, not a hard failure yet
-        if "[AUDIT]" in output:
-            assert "NO ALERT" in output or "Result: NO" in output
+        assert "[AUDIT]" in output
+        assert "NO ALERT" in output
 
 
 # ── LRU IP cap (Phase 8B) ─────────────────────────────────────────────────────

@@ -19,6 +19,7 @@
   "monitor_heartbeat_interval": 300,
   "max_events_per_ip": 10000,
   "max_ips": 100000,
+  "audit_logging": false,
   "alerts": {
     "min_severity": "HIGH",
     "webhook": {
