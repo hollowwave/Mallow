@@ -1,14 +1,42 @@
 <div align="center">
   <img src="assets/mallow_logo.png"/>
   <img src="https://img.shields.io/badge/language-python-blue?style=flat-square&logo=python">
-  <img src="https://img.shields.io/badge/tests-88_passing-brightgreen?style=flat-square">
-  <img src="https://img.shields.io/badge/phase-8A-lightgrey?style=flat-square">
+  <img src="https://img.shields.io/badge/tests-131_passing-brightgreen?style=flat-square">
+  <img src="https://img.shields.io/badge/phase-8B-lightgrey?style=flat-square">
   <img src="https://img.shields.io/badge/status-production_ready-ff69b4?style=flat-square">
 </div>
-                
-  A command-line security log analyzer that detects authentication threats using burst detection, exponential decay scoring, password spray detection, distributed attack correlation, and false positive reduction.
 
-**Phase 8A** adds a full testing infrastructure, three production bug fixes, documented evasion outcomes, and an interactive REPL for manually testing attack scenarios in real time.
+A command-line security log analyzer that detects authentication threats using burst detection, exponential decay scoring, password spray detection, distributed attack correlation, and false positive reduction.
+
+**Phase 8B** adds LRU memory bounds (100k IP cap), a parser fix for `ip=` values containing `=`, opt-in audit logging, and 43 new tests covering previously untested modules.
+
+## Installation
+
+**Requirements:** Python 3.9+, no external dependencies.
+
+```bash
+git clone https://github.com/hollowwave/tools.git
+cd tools/log-analyzer
+```
+
+That's it — no `pip install`, no virtualenv required. The tool uses only the standard library.
+
+**Quick start:**
+
+```bash
+# Run against the included sample log
+python main.py analyze logs/sample.log
+
+# Or watch a live log file
+python main.py monitor /var/log/auth.log
+```
+
+**Verify your setup:**
+
+```bash
+python -m pytest tests/ -q
+# Should print: 131 passed
+```
 
 ## Usage
 
@@ -210,9 +238,16 @@ Edit `config.json` to tune detection without touching code. All values are valid
   "monitor_poll_interval": 1,
   "monitor_state_save_interval": 30,
   "monitor_heartbeat_interval": 300,
-  "max_events_per_ip": 10000
+  "max_events_per_ip": 10000,
+  "max_ips": 100000,
+  "audit_logging": false
 }
 ```
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `max_ips` | `100000` | Maximum number of IPs tracked in memory. Oldest (least recently seen) IPs are evicted when the cap is reached. |
+| `audit_logging` | `false` | When `true`, prints a `[AUDIT]` line for every rule evaluation — both firing and non-firing — showing exactly why each decision was made. Useful for debugging detection gaps or tuning thresholds. |
 
 ## How detection works
 
@@ -242,21 +277,35 @@ Documented by Phase 8A evasion tests:
 
 A patient attacker who evades all structural rules will still be caught by decay scoring unless the gap between events exceeds several hours.
 
+## Audit logging
+
+Enable in `config.json` by setting `"audit_logging": true`. Every rule evaluation emits a structured line whether or not it fires:
+
+```
+[AUDIT] 2024-01-01 10:00:15 | rule=burst_detected      | ip=10.0.0.1              | 3/3 failures in 30s | Result: HIGH
+[AUDIT] 2024-01-01 10:00:15 | rule=burst_detected      | ip=10.0.0.2              | 1/3 failures in 30s | Result: NO ALERT
+[AUDIT] 2024-01-01 10:00:15 | rule=password_spray      | ip=10.0.0.2              | 1/3 usernames in 60s | Result: NO ALERT
+```
+
+Useful for understanding why an IP wasn't alerted, verifying threshold tuning, or debugging a suspected detection gap. Disabled by default to keep normal output clean.
+
 ## Testing
 
 ```bash
 python -m pytest tests/ -v
 ```
 
-88 tests across 5 modules. One command, no setup required.
+131 tests across 7 modules. One command, no setup required.
 
 | Module | What it tests |
 |--------|--------------|
-| `test_parser.py` | Valid lines, malformed inputs, parse error counting |
-| `test_engine.py` | Every detection rule, evasion, audit logging contract |
-| `test_storage.py` | Round-trips, corruption recovery, atomic write |
+| `test_parser.py` | Valid lines, malformed inputs, parse error counting, `ip=` split edge cases |
+| `test_engine.py` | Every detection rule, evasion, audit logging, LRU eviction |
+| `test_storage.py` | Round-trips, corruption recovery, atomic write, backup fallback |
 | `test_alerting.py` | Severity filter, channels, retry queue, robustness |
 | `test_integration.py` | 100k IP memory attack, alert fatigue, state persistence, evasion docs |
+| `test_incidents.py` | Incident creation, deserialization, `explain()` for all reason types |
+| `test_config.py` | Validation type/range errors, cross-key enforcement, file loading |
 
 ### Performance (Phase 8A baseline)
 
@@ -265,6 +314,36 @@ python -m pytest tests/ -v
 | 100k unique IPs processed | 4.53 seconds |
 | Alert rate — normal traffic (100k events) | 0.00% |
 | Alert rate — attack traffic (100k events) | 0.40% |
+
+## Troubleshooting
+
+**No alerts firing on a log file I know has attacks**
+
+Run with `"audit_logging": true` in `config.json` and re-run `python main.py analyze`. The `[AUDIT]` lines will show exactly how many failures each IP has accumulated and why the threshold wasn't crossed. Common causes: thresholds set too high, `event_ttl_hours` too short (events expiring before enough accumulate), or `alert_cooldown` suppressing repeated alerts.
+
+**`python main.py analyze` exits immediately with no output**
+
+The log file exists but may have no parseable lines. Check the log format — each line must match `YYYY-MM-DD HH:MM:SS LOGIN_FAIL user=<name> ip=<address>`. Run `python main.py analyze logs/sample.log` first to confirm the tool works against the bundled sample, then compare your log format.
+
+**Scores are unexpectedly low after a restart**
+
+This is expected. Scores are decay-corrected for the time elapsed since the last save. A score of 80 saved 2 hours ago will restore lower because the attacker's threat naturally decays over time. If you want to inspect the raw saved scores before correction, run `python main.py state`.
+
+**Memory usage growing during long `monitor` runs**
+
+The engine caps tracked IPs at `max_ips` (default 100,000) using LRU eviction. If you're seeing growth beyond that, check that your `config.json` `max_ips` value isn't set unusually high. You can also reduce `event_ttl_hours` to expire events faster.
+
+**`[config] Warning:` messages on startup**
+
+A value in `config.json` failed validation (wrong type, out of range, or `threshold_high <= threshold_medium`). The warning shows the bad value and the default that replaced it. The tool will still run — fix the value in `config.json` to silence the warning.
+
+**Alert delivery failing silently**
+
+Run `python main.py alerts` to see channel status. Failed deliveries are saved to `data/failed_alerts.json` — nothing is dropped. Run `python main.py alerts --replay` to retry. For webhook/Discord/Slack failures, check the URL is correct and the service is reachable. For email, confirm SMTP credentials and that your provider allows app passwords.
+
+**Tests failing after pulling updates**
+
+If you have local state files that conflict: `python main.py state --reset --confirm && python main.py reset --confirm`. Then re-run `pytest`. State files in `data/` are not test inputs and should not affect test results, but merge conflicts in them can cause issues.
 
 ## Bugs fixed in Phase 8A
 
@@ -275,6 +354,12 @@ Three production bugs were found and fixed by the test suite:
 **Parser — missing event type defaulted to SUCCESS.** A line with no `LOGIN_FAIL` or `LOGIN_SUCCESS` token was silently classified as a successful login, which could suppress scores via false-positive reduction. Fixed: an explicit event token is now required; the implicit `else → "SUCCESS"` default is removed.
 
 **Engine — spray rule skipped when triggering event has no username.** The spray detection block was guarded by `if user:`, so it was silently skipped whenever the current event had no `user=` field — even if the IP had already targeted multiple usernames in its stored history. Fixed: spray is now evaluated regardless of whether the current event carries a username.
+
+## Bugs fixed in Phase 8B
+
+**Parser — `ip=` values containing `=` were silently truncated.** A log line like `ip=10.0.0.1=tag` would parse the IP as `10.0.0.1` but discard everything after the second `=`. Fixed: `split("=", 1)` now used throughout, preserving the full value.
+
+**Config — several keys missing from `DEFAULTS`.** `spray_min_users`, `distributed_window`, `distributed_min_ips`, `corr_window`, `corr_medium_threshold`, `fp_success_window`, and `fp_success_score_reduction` were not in the `DEFAULTS` dict. This meant that if any of these were set to an invalid value in `config.json`, validation would substitute `None` instead of the real default. Fixed: all keys added to `DEFAULTS`.
 
 ## Output formats
 
@@ -326,7 +411,9 @@ log-analyzer/
 │   ├── test_engine.py
 │   ├── test_storage.py
 │   ├── test_alerting.py
-│   └── test_integration.py
+│   ├── test_integration.py
+│   ├── test_incidents.py
+│   └── test_config.py
 │
 ├── logs/
 │   ├── sample.log
@@ -355,4 +442,4 @@ YYYY-MM-DD HH:MM:SS LOGIN_SUCCESS user=<name> ip=<address>
 - [x] Phase 6 — Detection engineering (spray, distributed, correlation, FP reduction, metrics, explainability)
 - [x] Phase 7 — Operationalization (persistent state, live monitoring, alert delivery, coverage matrix, robustness)
 - [x] Phase 8A — Testing infrastructure, bug fixes, evasion documentation, interactive REPL
-- [ ] Phase 8B — Audit logging, state eviction, IP validation, remaining weakness hardening
+- [x] Phase 8B — LRU memory bounds, parser hardening, audit logging, coverage gap fill
