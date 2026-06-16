@@ -1,4 +1,4 @@
-[PLACE HOLDER NAME]
+[!MALLOW_LOGO](https://github.com/hollowwave/tools/blob/main/log-analyzer/assets/mallow_logo.png)
                 
   A command-line security log analyzer that detects authentication threats using burst detection, exponential decay scoring, password spray detection, distributed attack correlation, and false positive reduction.
 
