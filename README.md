@@ -1,5 +1,9 @@
 <div align="center">
   <img src="assets/mallow_logo.png"/>
+  <img src="https://img.shields.io/badge/language-python-blue?style=flat-square&logo=python">
+  <img src="https://img.shields.io/badge/tests-88_passing-brightgreen?style=flat-square">
+  <img src="https://img.shields.io/badge/phase-8A-lightgrey?style=flat-square">
+  <img src="https://img.shields.io/badge/status-production_ready-ff69b4?style=flat-square">
 </div>
                 
   A command-line security log analyzer that detects authentication threats using burst detection, exponential decay scoring, password spray detection, distributed attack correlation, and false positive reduction.
