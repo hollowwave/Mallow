@@ -202,6 +202,11 @@ class SecurityEngine:
         s = self._state[ip]
         if s["last_ts"] is not None:
             hours = (ts - s["last_ts"]).total_seconds() / 3600
+            # Clamp hours to [0, 700] to prevent OverflowError in two cases:
+            #   - hours > 700: exp() result underflows to 0 anyway, clamp is safe
+            #   - hours < 0:   future last_ts (clock skew / stale state) would
+            #                  produce a positive exponent and overflow exp()
+            hours = max(0.0, min(hours, 700))
             s["score"] *= math.exp(-0.5 * hours)
 
         if event_type == "FAIL":

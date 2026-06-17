@@ -36,7 +36,8 @@ def parse_line(line: str):
         if not ip:
             return None
 
-        user = next((p.split("=", 1)[1] for p in parts if p.startswith("user=")), None)
+        _user_raw = next((p.split("=", 1)[1] for p in parts if p.startswith("user=")), None)
+        user = _user_raw if _user_raw else None
 
         # BUG FIX: require an explicit event type — never default to SUCCESS.
         event_token = next((p for p in parts if p in _VALID_EVENTS), None)

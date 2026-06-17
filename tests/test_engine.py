@@ -430,3 +430,43 @@ class TestLruIpCap:
         for i in range(N):
             eng.ingest(f"2024-01-01 00:00:{i:02d} LOGIN_FAIL user=admin ip=10.0.0.{i}", silent=True)
         assert eng.metrics["events_processed"] == N
+
+
+# ── decay overflow (Phase 8B bugfix) ─────────────────────────────────────────
+
+class TestDecayOverflow:
+    def test_very_old_last_ts_does_not_crash(self):
+        """Decay with a very old last_ts must not raise OverflowError."""
+        from conftest import make_engine
+        from datetime import datetime, timedelta
+        eng = make_engine()
+        old_ts = datetime(2000, 1, 1, 0, 0, 0)
+        now_ts = datetime(2026, 6, 17, 0, 0, 0)
+        # Manually plant a stale score to simulate a loaded state file
+        eng._state["1.2.3.4"] = {"score": 50.0, "last_ts": old_ts}
+        eng._events["1.2.3.4"] = []
+        eng._last_alert["1.2.3.4"] = {}
+        # Should not raise
+        line = f"{now_ts.strftime('%Y-%m-%d %H:%M:%S')} LOGIN_FAIL user=admin ip=1.2.3.4"
+        eng.ingest(line, silent=True)
+        # Score should have decayed to ~0 then gained 10 for the FAIL — not crashed
+        assert eng._state["1.2.3.4"]["score"] == 10.0
+
+
+# ── negative hours / clock skew overflow (Phase 9 bugfix) ────────────────────
+
+class TestDecayClockSkew:
+    def test_future_last_ts_does_not_overflow(self):
+        """A last_ts in the future (clock skew) must not raise OverflowError."""
+        from conftest import make_engine
+        from datetime import datetime, timedelta
+        eng = make_engine()
+        future_ts = datetime(2099, 1, 1)
+        now_ts = datetime(2024, 1, 1)
+        eng._state["1.2.3.4"] = {"score": 20.0, "last_ts": future_ts}
+        eng._events["1.2.3.4"] = []
+        eng._last_alert["1.2.3.4"] = {}
+        line = f"{now_ts.strftime('%Y-%m-%d %H:%M:%S')} LOGIN_FAIL user=admin ip=1.2.3.4"
+        eng.ingest(line, silent=True)
+        # Score should be 20 (no decay for negative hours) + 10 (FAIL) = 30
+        assert eng._state["1.2.3.4"]["score"] == 30.0

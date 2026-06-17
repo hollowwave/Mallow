@@ -243,3 +243,28 @@ class TestIpSplitBug:
             "2024-01-01 10:00:00 LOGIN_FAIL user=admin ip=192.168.1.100",
             ip="192.168.1.100", user="admin", event_type="FAIL"
         )
+
+
+# ── empty user= field (Phase 9 bugfix) ───────────────────────────────────────
+
+class TestEmptyUserField:
+    def test_empty_user_returns_none(self):
+        """user= with no value must return None, not empty string."""
+        result = parse_line("2024-01-01 10:00:00 LOGIN_FAIL user= ip=1.2.3.4")
+        if result is not None:
+            _, _, user, _ = result
+            assert user is None, f"Expected None for empty user=, got {repr(user)}"
+
+    def test_missing_user_still_none(self):
+        """No user= field at all must still return None."""
+        result = parse_line("2024-01-01 10:00:00 LOGIN_FAIL ip=1.2.3.4")
+        assert result is not None
+        _, _, user, _ = result
+        assert user is None
+
+    def test_valid_user_unaffected(self):
+        """Normal user= values must still parse correctly."""
+        result = parse_line("2024-01-01 10:00:00 LOGIN_FAIL user=admin ip=1.2.3.4")
+        assert result is not None
+        _, _, user, _ = result
+        assert user == "admin"
