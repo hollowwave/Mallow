@@ -268,3 +268,57 @@ class TestEmptyUserField:
         assert result is not None
         _, _, user, _ = result
         assert user == "admin"
+
+
+# ── sshd format support (v1.0.0) ─────────────────────────────────────────────
+
+class TestSshdFormat:
+    def test_sshd_failed_password(self):
+        line = "Jun 17 10:00:00 myhost sshd[1234]: Failed password for admin from 1.2.3.4 port 22 ssh2"
+        result = parse_line(line)
+        assert result is not None
+        ts, ip, user, event_type = result
+        assert ip == "1.2.3.4"
+        assert user == "admin"
+        assert event_type == "FAIL"
+
+    def test_sshd_failed_invalid_user(self):
+        line = "Jun 17 10:00:00 myhost sshd[1234]: Failed password for invalid user nobody from 5.6.7.8 port 22 ssh2"
+        result = parse_line(line)
+        assert result is not None
+        _, ip, user, event_type = result
+        assert ip == "5.6.7.8"
+        assert user == "nobody"
+        assert event_type == "FAIL"
+
+    def test_sshd_accepted_password(self):
+        line = "Jun 17 10:00:00 myhost sshd[1234]: Accepted password for alice from 10.0.0.5 port 54321 ssh2"
+        result = parse_line(line)
+        assert result is not None
+        _, ip, user, event_type = result
+        assert ip == "10.0.0.5"
+        assert user == "alice"
+        assert event_type == "SUCCESS"
+
+    def test_sshd_disconnecting_invalid_user(self):
+        line = "Jun 17 10:00:00 myhost sshd[1234]: Disconnecting invalid user root 1.2.3.4 port 22: Too many authentication failures"
+        result = parse_line(line)
+        assert result is not None
+        _, ip, user, event_type = result
+        assert ip == "1.2.3.4"
+        assert user == "root"
+        assert event_type == "FAIL"
+
+    def test_native_format_unaffected(self):
+        """Adding sshd support must not break native format parsing."""
+        result = parse_line("2024-01-01 10:00:00 LOGIN_FAIL user=admin ip=1.2.3.4")
+        assert result is not None
+        _, ip, user, event_type = result
+        assert ip == "1.2.3.4"
+        assert user == "admin"
+        assert event_type == "FAIL"
+
+    def test_non_sshd_line_not_misidentified(self):
+        """A line without sshd[ must not be tried as sshd format."""
+        result = parse_line("Jun 17 10:00:00 myhost other[1234]: some random log line")
+        assert result is None

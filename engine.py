@@ -19,6 +19,7 @@ Accepts a Config object from config.py — no hardcoded values here.
 Does NOT print, save, or report — main.py handles that.
 """
 
+import ipaddress
 import math
 from collections import defaultdict, OrderedDict
 from datetime import datetime
@@ -43,6 +44,10 @@ class SecurityEngine:
 
         # Per-IP MEDIUM incident timestamps for correlation
         self._medium_ts = defaultdict(list)    # ip → [ts, ...]
+
+        # IPs that have successfully authenticated — used to distinguish
+        # account enumeration (no success) from spray (success seen)
+        self._success_ips: set = set()
 
         # Metrics — tracked across the whole session
         self.metrics = {
@@ -72,6 +77,33 @@ class SecurityEngine:
         """
         kwargs = {"path": path} if path else {}
         return state_mod.save(self, **kwargs)
+
+    # ── allowlist ────────────────────────────
+
+    def _is_allowlisted(self, ip: str) -> bool:
+        """
+        Return True if ip matches any entry in cfg.ALLOWLIST.
+        Supports plain IPs (e.g. "10.0.0.1") and CIDR ranges
+        (e.g. "10.0.0.0/8", "192.168.0.0/16").
+        Silently ignores malformed allowlist entries rather than crashing.
+        """
+        if not self.cfg.ALLOWLIST:
+            return False
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            return False
+        for entry in self.cfg.ALLOWLIST:
+            try:
+                if "/" in entry:
+                    if addr in ipaddress.ip_network(entry, strict=False):
+                        return True
+                else:
+                    if addr == ipaddress.ip_address(entry):
+                        return True
+            except ValueError:
+                continue  # skip malformed entries
+        return False
 
     # ── LRU eviction ─────────────────────────
 
@@ -112,6 +144,10 @@ class SecurityEngine:
         self.metrics["events_processed"] += 1
         ts, ip, user, event_type = parsed
 
+        # Skip allowlisted IPs entirely — no scoring, no alerting
+        if self._is_allowlisted(ip):
+            return True
+
         # Initialise per-IP buckets on first sight
         if ip not in self._state:
             self._state[ip]      = {"score": 0.0, "last_ts": None}
@@ -120,6 +156,9 @@ class SecurityEngine:
 
         self._touch(ip)
         self._evict_if_needed()
+
+        if event_type == "SUCCESS":
+            self._success_ips.add(ip)
 
         self._prune(ip, ts)
         self._events[ip].append((ts, event_type, user))
@@ -281,18 +320,43 @@ class SecurityEngine:
                     f"{len(recent_users)}/{cfg.SPRAY_MIN_USERS} usernames in {cfg.SPRAY_WINDOW}s",
                     "NO ALERT")
 
-        # 3. Distributed attack — many IPs targeting one username
+        # 3. Account enumeration — one IP probing many unique usernames with no successful login
+        # Distinct from spray: enumeration targets IPs that have NEVER successfully authenticated,
+        # suggesting credential discovery rather than spray across known accounts.
+        enum_window = getattr(cfg, "ENUM_WINDOW", 300)
+        enum_min    = getattr(cfg, "ENUM_MIN_USERS", 10)
+        if ip not in self._success_ips:
+            enum_users = set(
+                u for t, e, u in self._events[ip]
+                if (ts - t).total_seconds() <= enum_window
+                and e == "FAIL" and u is not None
+            )
+            if len(enum_users) >= enum_min:
+                self._audit("account_enumeration", ip, ts,
+                            f"{len(enum_users)} unique usernames in {enum_window}s (no success)", "MEDIUM")
+                self._create_incident(
+                    ip, ts, "MEDIUM", score, "account_enumeration",
+                    detail=f"{len(enum_users)} unique usernames probed in {enum_window}s with no successful login",
+                    silent=silent
+                )
+                return
+            self._audit("account_enumeration", ip, ts,
+                        f"{len(enum_users)}/{enum_min} usernames in {enum_window}s",
+                        "NO ALERT")
+
+        # 5. Distributed attack — many IPs targeting one username
         if user:
             recent_ips = set(
                 attacking_ip for t, attacking_ip in self._target_events[user]
                 if (ts - t).total_seconds() <= cfg.DIST_WINDOW
             )
             if len(recent_ips) >= cfg.DIST_MIN_IPS:
+                attacking_ips_str = ", ".join(sorted(recent_ips))
                 self._audit("distributed_attack", f"TARGET:{user}", ts,
                             f"{len(recent_ips)} IPs in {cfg.DIST_WINDOW}s", "HIGH")
                 self._create_incident(
                     f"TARGET:{user}", ts, "HIGH", 0.0, "distributed_attack",
-                    detail=f"{len(recent_ips)} IPs targeting '{user}' in {cfg.DIST_WINDOW}s",
+                    detail=f"{len(recent_ips)} IPs targeting '{user}' in {cfg.DIST_WINDOW}s: {attacking_ips_str}",
                     silent=silent
                 )
                 return
@@ -300,7 +364,7 @@ class SecurityEngine:
                         f"{len(recent_ips)}/{cfg.DIST_MIN_IPS} IPs in {cfg.DIST_WINDOW}s",
                         "NO ALERT")
 
-        # 4. Correlation — repeated MEDIUMs escalate to HIGH
+        # 6. Correlation — repeated MEDIUMs escalate to HIGH
         self._prune_medium_ts(ip, ts)
         if len(self._medium_ts[ip]) >= cfg.CORR_MEDIUM_THRESHOLD:
             self._audit("correlated_medium", ip, ts,
@@ -316,7 +380,7 @@ class SecurityEngine:
                     f"{len(self._medium_ts[ip])}/{cfg.CORR_MEDIUM_THRESHOLD} MEDIUMs in {cfg.CORR_WINDOW}s",
                     "NO ALERT")
 
-        # 5. Decay score
+        # 7. Decay score
         if score >= cfg.THRESH_HIGH:
             self._audit("high_score", ip, ts, f"score={score:.1f}", "HIGH")
             self._create_incident(

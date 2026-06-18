@@ -41,11 +41,16 @@
       "username": "you@gmail.com",
       "password": "your-app-password",
       "from": "you@gmail.com",
-      "to": ["oncall@yourteam.com"]
+      "to": [
+        "oncall@yourteam.com"
+      ]
     },
     "file": {
       "enabled": false,
       "path": "data/alerts.log"
     }
-  }
+  },
+  "allowlist": [],
+  "enum_window": 300,
+  "enum_min_users": 10
 }

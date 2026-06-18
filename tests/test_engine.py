@@ -470,3 +470,84 @@ class TestDecayClockSkew:
         eng.ingest(line, silent=True)
         # Score should be 20 (no decay for negative hours) + 10 (FAIL) = 30
         assert eng._state["1.2.3.4"]["score"] == 30.0
+
+
+# ── allowlist (v1.0.0) ────────────────────────────────────────────────────────
+
+class TestAllowlist:
+    def test_allowlisted_ip_not_alerted(self):
+        eng = make_engine(burst_min_fail=3, burst_window=30, alert_cooldown=0,
+                          allowlist=["1.2.3.4"])
+        for i in range(5):
+            eng.ingest(f"2024-01-01 10:00:0{i} LOGIN_FAIL user=admin ip=1.2.3.4", silent=True)
+        assert len(eng.incidents) == 0
+
+    def test_non_allowlisted_ip_still_alerted(self):
+        eng = make_engine(burst_min_fail=3, burst_window=30, alert_cooldown=0,
+                          allowlist=["10.0.0.1"])
+        for i in range(3):
+            eng.ingest(f"2024-01-01 10:00:0{i} LOGIN_FAIL user=admin ip=1.2.3.4", silent=True)
+        assert len(eng.incidents) > 0
+
+    def test_cidr_allowlist(self):
+        eng = make_engine(burst_min_fail=3, burst_window=30, alert_cooldown=0,
+                          allowlist=["10.0.0.0/24"])
+        for i in range(5):
+            eng.ingest(f"2024-01-01 10:00:0{i} LOGIN_FAIL user=admin ip=10.0.0.55", silent=True)
+        assert len(eng.incidents) == 0
+
+    def test_cidr_allowlist_outside_range_still_alerted(self):
+        eng = make_engine(burst_min_fail=3, burst_window=30, alert_cooldown=0,
+                          allowlist=["10.0.0.0/24"])
+        for i in range(3):
+            eng.ingest(f"2024-01-01 10:00:0{i} LOGIN_FAIL user=admin ip=10.0.1.1", silent=True)
+        assert len(eng.incidents) > 0
+
+    def test_empty_allowlist_does_not_suppress(self):
+        eng = make_engine(burst_min_fail=3, burst_window=30, alert_cooldown=0,
+                          allowlist=[])
+        for i in range(3):
+            eng.ingest(f"2024-01-01 10:00:0{i} LOGIN_FAIL user=admin ip=1.2.3.4", silent=True)
+        assert len(eng.incidents) > 0
+
+
+# ── account enumeration (v1.0.0) ─────────────────────────────────────────────
+
+class TestAccountEnumeration:
+    def test_enumeration_fires_for_many_unique_users(self):
+        eng = make_engine(
+            enum_min_users=5, enum_window=300,
+            burst_min_fail=999, spray_min_users=999,
+            threshold_medium=999, threshold_high=9999,
+            alert_cooldown=0
+        )
+        for i in range(5):
+            eng.ingest(f"2024-01-01 10:00:0{i} LOGIN_FAIL user=user{i} ip=1.2.3.4", silent=True)
+        reasons = [inc["reason"] for inc in eng.incidents]
+        assert "account_enumeration" in reasons
+
+    def test_enumeration_suppressed_after_success(self):
+        eng = make_engine(
+            enum_min_users=5, enum_window=300,
+            burst_min_fail=999, spray_min_users=999,
+            threshold_medium=999, threshold_high=9999,
+            alert_cooldown=0
+        )
+        # Success first — IP should not trigger enumeration
+        eng.ingest("2024-01-01 10:00:00 LOGIN_SUCCESS user=admin ip=1.2.3.4", silent=True)
+        for i in range(5):
+            eng.ingest(f"2024-01-01 10:00:0{i+1} LOGIN_FAIL user=user{i} ip=1.2.3.4", silent=True)
+        reasons = [inc["reason"] for inc in eng.incidents]
+        assert "account_enumeration" not in reasons
+
+    def test_enumeration_severity_is_medium(self):
+        eng = make_engine(
+            enum_min_users=3, enum_window=300,
+            burst_min_fail=999, spray_min_users=999,
+            threshold_medium=999, threshold_high=9999,
+            alert_cooldown=0
+        )
+        for i in range(3):
+            eng.ingest(f"2024-01-01 10:00:0{i} LOGIN_FAIL user=user{i} ip=1.2.3.4", silent=True)
+        enum_incidents = [inc for inc in eng.incidents if inc["reason"] == "account_enumeration"]
+        assert all(inc["severity"] == "MEDIUM" for inc in enum_incidents)

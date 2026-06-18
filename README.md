@@ -443,3 +443,12 @@ YYYY-MM-DD HH:MM:SS LOGIN_SUCCESS user=<name> ip=<address>
 - [x] Phase 7 — Operationalization (persistent state, live monitoring, alert delivery, coverage matrix, robustness)
 - [x] Phase 8A — Testing infrastructure, bug fixes, evasion documentation, interactive REPL
 - [x] Phase 8B — LRU memory bounds, parser hardening, audit logging, coverage gap fill
+
+**v1.0.0 milestone** (in progress)
+- [x] sshd / OpenSSH log format support
+- [x] IP/CIDR allowlist
+- [x] Account enumeration detection
+- [ ] Unicode handling
+- [ ] FP suppression audit lines
+- [ ] Forensic export (audit trail as JSON)
+- [ ] Security hardening guide
