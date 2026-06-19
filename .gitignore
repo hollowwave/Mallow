@@ -1,0 +1,22 @@
+# Generated data
+data/incidents.json
+data/incidents.backup.json
+data/engine_state.json
+data/failed_alerts.json
+data/*.json
+data/*.txt
+
+# Generated logs (keep sample.log)
+logs/simulated.log
+logs/burst_attack.log
+logs/slow_attack.log
+logs/password_spray.log
+logs/distributed_attack.log
+logs/evasion_slow.log
+logs/normal_users.log
+logs/mixed_environment.log
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/

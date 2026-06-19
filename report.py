@@ -108,8 +108,8 @@ def export(incidents: list, fmt: str = "console", output: str = None,
            metrics: dict = None):
     """
     Export incidents in the requested format.
-    fmt     : "console" | "json" | "file"
-    output  : file path (required for fmt="file"; optional for fmt="json")
+    fmt     : "console" | "json" | "file" | "audit"
+    output  : file path (required for fmt="file"/"audit"; optional for fmt="json")
     """
     if fmt == "json":
         content = json.dumps(incidents, indent=2)
@@ -127,8 +127,43 @@ def export(incidents: list, fmt: str = "console", output: str = None,
         _write("\n".join(lines), output)
         print(f"  Report saved → {output}")
 
+    elif fmt == "audit":
+        if not output:
+            print("  Error: --output <path> is required with --format audit")
+            return
+        audit_trail = _build_audit_trail(incidents, metrics)
+        _write(json.dumps(audit_trail, indent=2), output)
+        print(f"  Audit trail ({len(incidents)} incident(s)) → {output}")
+
     else:
         print_summary(incidents, metrics)
+
+
+# ── audit trail ──────────────────────────────────────────────────────────────
+
+def _build_audit_trail(incidents: list, metrics: dict = None) -> dict:
+    """
+    Build a structured forensic audit trail from incidents.
+    Each incident is enriched with its plain-English explanation.
+    Suitable for archiving, compliance review, or feeding into a SIEM.
+    """
+    import datetime as dt_mod
+    return {
+        "generated_at":   dt_mod.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "total_incidents": len(incidents),
+        "severity_counts": {
+            "HIGH":   sum(1 for i in incidents if i["severity"] == "HIGH"),
+            "MEDIUM": sum(1 for i in incidents if i["severity"] == "MEDIUM"),
+        },
+        "metrics": metrics or {},
+        "incidents": [
+            {
+                **inc,
+                "explanation": incidents_mod.explain(inc),
+            }
+            for inc in sorted(incidents, key=lambda i: i["timestamp"])
+        ],
+    }
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────

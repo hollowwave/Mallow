@@ -228,6 +228,11 @@ class SecurityEngine:
         suppressed = before - len(self._events[ip])
         if suppressed > 0:
             self.metrics["false_positive_suppressed"] += suppressed
+            self._audit(
+                "fp_suppression", ip, now,
+                f"{suppressed} failure(s) cleared after successful login within {cutoff}s",
+                "SUPPRESSED"
+            )
 
     # ── scoring ──────────────────────────────
 

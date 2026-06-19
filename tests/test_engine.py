@@ -551,3 +551,37 @@ class TestAccountEnumeration:
             eng.ingest(f"2024-01-01 10:00:0{i} LOGIN_FAIL user=user{i} ip=1.2.3.4", silent=True)
         enum_incidents = [inc for inc in eng.incidents if inc["reason"] == "account_enumeration"]
         assert all(inc["severity"] == "MEDIUM" for inc in enum_incidents)
+
+
+# ── FP suppression audit lines (v1.0.0) ──────────────────────────────────────
+
+class TestFpSuppressionAudit:
+    def test_fp_suppression_emits_audit_line(self, capsys):
+        eng = make_engine(
+            fp_success_window=60,
+            fp_success_score_reduction=5,
+            audit_logging=True,
+            burst_min_fail=999,
+            threshold_medium=999,
+            threshold_high=9999,
+            alert_cooldown=0,
+        )
+        eng.ingest("2024-01-01 10:00:00 LOGIN_FAIL user=admin ip=1.2.3.4", silent=True)
+        eng.ingest("2024-01-01 10:00:05 LOGIN_SUCCESS user=admin ip=1.2.3.4", silent=True)
+        out = capsys.readouterr().out
+        assert "[AUDIT]" in out
+        assert "SUPPRESSED" in out
+
+    def test_fp_suppression_no_audit_when_disabled(self, capsys):
+        eng = make_engine(
+            fp_success_window=60,
+            audit_logging=False,
+            burst_min_fail=999,
+            threshold_medium=999,
+            threshold_high=9999,
+            alert_cooldown=0,
+        )
+        eng.ingest("2024-01-01 10:00:00 LOGIN_FAIL user=admin ip=1.2.3.4", silent=True)
+        eng.ingest("2024-01-01 10:00:05 LOGIN_SUCCESS user=admin ip=1.2.3.4", silent=True)
+        out = capsys.readouterr().out
+        assert "SUPPRESSED" not in out

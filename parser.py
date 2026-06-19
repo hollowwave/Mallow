@@ -78,6 +78,12 @@ def parse_line(line: str):
       - Lines with no LOGIN_FAIL or LOGIN_SUCCESS token (native format)
     """
     try:
+        # Normalise Unicode: encode to UTF-8 and back, replacing anything
+        # that cannot round-trip (surrogates, overlong sequences, etc.).
+        # This prevents codec errors deeper in the stack and ensures all
+        # comparisons operate on clean text.
+        line = line.encode("utf-8", errors="replace").decode("utf-8", errors="replace")
+
         # BUG FIX: null bytes indicate corrupted or binary input — reject immediately.
         if "\x00" in line:
             return None

@@ -322,3 +322,35 @@ class TestSshdFormat:
         """A line without sshd[ must not be tried as sshd format."""
         result = parse_line("Jun 17 10:00:00 myhost other[1234]: some random log line")
         assert result is None
+
+
+# ── Unicode handling (v1.0.0) ─────────────────────────────────────────────────
+
+class TestUnicodeHandling:
+    def test_unicode_username_does_not_crash(self):
+        """Usernames with non-ASCII characters must not crash the parser."""
+        result = parse_line("2024-01-01 10:00:00 LOGIN_FAIL user=ünïcödé ip=1.2.3.4")
+        # Should either parse cleanly or return None — never raise
+        assert result is None or result[2] is not None
+
+    def test_emoji_in_line_does_not_crash(self):
+        result = parse_line("2024-01-01 10:00:00 LOGIN_FAIL user=admin ip=1.2.3.4 🔥")
+        assert result is not None
+        _, ip, user, _ = result
+        assert ip == "1.2.3.4"
+
+    def test_surrogate_characters_handled(self):
+        """Lines with surrogate characters must not raise a UnicodeError."""
+        line = "2024-01-01 10:00:00 LOGIN_FAIL user=admin ip=1.2.3.4\udcff"
+        try:
+            result = parse_line(line)
+            # Either parses or returns None — both acceptable
+        except Exception as e:
+            assert False, f"parse_line raised {type(e).__name__}: {e}"
+
+    def test_mixed_ascii_unicode_ip_field(self):
+        """IP field with only ASCII digits must still parse after Unicode normalisation."""
+        result = parse_line("2024-01-01 10:00:00 LOGIN_FAIL user=tëst ip=192.168.1.1")
+        assert result is not None
+        _, ip, _, _ = result
+        assert ip == "192.168.1.1"

@@ -353,8 +353,9 @@ def cmd_export(args: list, cfg):
     """
     Export all stored incidents without re-running analysis.
 
-    python main.py export --format json --output data/export.json
-    python main.py export --format file --output data/report.txt
+    python main.py export --format json  --output data/export.json
+    python main.py export --format file  --output data/report.txt
+    python main.py export --format audit --output data/audit.json
     """
     flags  = _parse_flags(args)
     fmt    = flags.get("format", "json")
